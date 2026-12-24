@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Printable Zoetrope and Phenakistoscope Maker from Your Own Video | WhirlClip</title>
+<meta name="description" content="Free printable zoetrope and phenakistoscope maker. Load a short phone video, pick 8 to 16 pictures and print a spinning paper movie at true size. Nothing is uploaded.">
+<meta name="theme-color" content="#1f0d29">
+<link rel="canonical" href="https://priyanshugetrekt.github.io/video-to-phenakistoscope-printable-zoetrope-maker/">
+<meta property="og:title" content="WhirlClip: turn a phone video into a spinning paper movie">
+<meta property="og:description" content="Free printable zoetrope and phenakistoscope maker that starts from your own video.">
+<meta property="og:image" content="https://priyanshugetrekt.github.io/video-to-phenakistoscope-printable-zoetrope-maker/docs/banner.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="docs/icon.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="sky" aria-hidden="true"><div class="rays" id="rays"></div></div>
+<a class="skip" href="#tabs">Skip to the settings</a>
+
+<header class="top">
+  <div class="pitch">
+    <h1>Printable zoetrope and phenakistoscope maker</h1>
+    <p>Turn a phone video into a spinning paper movie.</p>
+  </div>
+  <div class="brand" aria-label="WhirlClip"><span aria-hidden="true">WhirlClip</span></div>
+  <div class="topnav">
+    <button class="ghost" id="undo" type="button" disabled>Undo</button>
+    <a class="ghost" href="#build">How to build it</a>
+  </div>
+</header>
+
+<main class="bench">
+  <section class="card film" id="p-film" data-panel="film" aria-labelledby="h-film">
+    <h2 id="h-film">The film</h2>
+    <div class="row">
+      <button class="cta" id="open" type="button">Open a video</button>
+      <input type="file" id="file" accept="video/*,.mp4,.mov,.webm,.m4v" hidden>
+    </div>
+    <p class="err" id="err" role="alert" hidden></p>
+    <div class="examples" role="group" aria-label="Built-in examples"><span>Or try an example</span><div id="demos"></div></div>
+    <div class="screen" id="screen">
+      <canvas id="crop" tabindex="0" role="application" aria-label="Crop. Arrow keys move the frame, plus and minus change its size."></canvas>
+      <b class="tag" id="srctag">Example</b>
+    </div>
+    <p class="hint" id="crophint">Drag the frame over your subject. Pull its corner to make it bigger or smaller.</p>
+    <div id="cutting">
+      <div class="strip" id="strip">
+        <canvas id="thumbs" aria-hidden="true"></canvas>
+        <div class="sel" id="sel"><i class="h a" id="ha" role="slider" tabindex="0" aria-label="Start of the loop"></i><i class="h b" id="hb" role="slider" tabindex="0" aria-label="End of the loop"></i></div>
+        <div class="ticks" id="ticks" aria-hidden="true"></div>
+      </div>
+      <label class="scroll" id="scrollwrap" hidden>Move through the clip <input type="range" id="scroll" min="0" max="1" step="0.01" value="0"></label>
+      <div class="times"><span id="tstart"></span><span id="tlen"></span></div>
+      <div class="fieldrow"><span class="lab">Closing the loop</span><div class="seg" id="s-loop"></div></div>
+      <p class="seam" id="seam"></p>
+      <button class="plain" id="find" type="button">Find a stretch that loops well</button>
+    </div>
+    <p class="hint" id="savednote" hidden>These pictures come from your last visit. The clip itself was not kept, so open it again to change the moment, the crop or the number of pictures.</p>
+  </section>
+
+  <section class="stage" aria-label="Spinning preview">
+    <div class="seg toy" id="s-toy"></div>
+    <div class="wheelbox" id="wheelbox">
+      <canvas id="wheel" tabindex="0" role="application" aria-label="The paper toy. Drag or flick to spin. Space starts and stops, arrow keys turn it by one picture."></canvas>
+      <p class="busy" id="busy" role="status" hidden></p>
+    </div>
+    <p class="caption" id="caption" aria-live="off"></p>
+    <div class="plinth">
+      <button class="spin" id="spin" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="spinicon" d="M7 4l13 8-13 8z"/></svg><span id="spintext">Spin</span></button>
+      <label class="speed"><span id="speedtext"></span><input type="range" id="speed" min="2" max="24" step="1" aria-label="Pictures per second"></label>
+      <div class="seg view" id="s-view"></div>
+    </div>
+  </section>
+
+  <div class="right">
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Settings">
+      <button role="tab" data-tab="film" type="button">Film</button>
+      <button role="tab" data-tab="pics" type="button">Pictures</button>
+      <button role="tab" data-tab="dress" type="button">Colours</button>
+      <button role="tab" data-tab="print" type="button">Print</button>
+    </nav>
+
+    <section class="card" data-panel="pics" aria-labelledby="h-pics">
+      <h2 id="h-pics">The pictures</h2>
+      <div class="fieldrow"><span class="lab">How many</span><div class="seg" id="s-n"></div></div>
+      <div class="fieldrow"><span class="lab">Shape</span><div class="seg" id="s-shape"></div></div>
+      <div class="fieldrow"><span class="lab">Look</span><div class="seg" id="s-look"></div></div>
+      <label class="check"><input type="checkbox" id="key"><span>Remove a plain background</span></label>
+      <div class="keybox" id="keybox" hidden>
+        <canvas id="plate" width="240" height="240" role="img" aria-label="First picture. Tap the background to pick its colour."></canvas>
+        <div>
+          <p class="hint">Tap the background in the picture to pick its colour. <i class="chip" id="chip"></i></p>
+          <label class="slide">Reach <input type="range" id="tol" min="2" max="90" step="1"></label>
+          <label class="check small"><input type="checkbox" id="edges"><span>Only from the edge inwards</span></label>
+        </div>
+      </div>
+      <h3>In this order</h3>
+      <ol class="sheet" id="sheet"></ol>
+    </section>
+
+    <section class="card" data-panel="dress" aria-labelledby="h-dress">
+      <h2 id="h-dress">The colours</h2>
+      <div class="lab">Theme</div>
+      <div class="swatches" id="s-theme"></div>
+      <div class="lab">Border</div>
+      <div class="borders" id="s-border"></div>
+    </section>
+
+    <section class="card" data-panel="print" aria-labelledby="h-print">
+      <h2 id="h-print">The paper</h2>
+      <div class="pages" id="pages"></div>
+      <div class="fieldrow"><span class="lab">Paper</span><div class="seg" id="s-paper"></div></div>
+      <div class="fieldrow" data-toy="disc"><span class="lab">Disc size</span><div class="seg" id="s-size"></div></div>
+      <div class="fieldrow" data-toy="drum"><span class="lab">Drum size</span><div class="seg" id="s-pieces"></div></div>
+      <label class="check" data-toy="disc"><input type="checkbox" id="slits"><span>Viewing slits <small>Turn off if you only want to film the disc.</small></span></label>
+      <label class="check" data-toy="disc"><input type="checkbox" id="mirror"><span>Flip the pictures <small>So writing reads the right way in a mirror.</small></span></label>
+      <div class="row out">
+        <button class="cta" id="pdf" type="button">Save PDF</button>
+        <button class="plain" id="print" type="button">Print</button>
+        <button class="plain" id="png" type="button">Save PNG</button>
+      </div>
+      <p class="hint" id="printhint">Print at 100 % and measure the ruler on the sheet: it must be 5 cm.</p>
+      <p class="ok" id="ok" role="status" hidden></p>
+    </section>
+  </div>
+</main>
+
+<section class="build" id="build" aria-labelledby="h-build">
+  <h2 id="h-build">Build it at the kitchen table</h2>
+  <p class="lead">You need a printer, thin card (a cereal box is fine), glue, scissors, a craft knife for the drum, a pin and a pencil with an eraser. The pin and the knife are a job for an adult.</p>
+  <div class="seg guide" id="s-guide"></div>
+  <ol class="steps" id="steps"></ol>
+  <div class="calc" id="calc">
+    <p>My camera films <select id="fps" aria-label="Camera frame rate"><option>24</option><option>25</option><option selected>30</option><option>50</option><option>60</option></select> pictures a second, so a disc with <b id="calcn"></b> pictures must turn</p>
+    <p class="big"><span id="rpm"></span> <small>times a minute</small></p>
+    <p class="hint">Each new film picture then catches the next drawing in the same place. A little slower or faster makes the pictures drift round. Use lots of light and the shortest shutter time your camera app allows.</p>
+  </div>
+</section>
+
+<section class="ask" aria-labelledby="h-ask">
+  <h2 id="h-ask">Good to know</h2>
+  <div class="qa">
+    <div><h3>Why does it need slits?</h3><p>Without them each picture slides past your eye and smears. A slit gives you a very short look, then darkness, then a short look at the next picture. Your brain joins the looks into movement.</p></div>
+    <div><h3>Phenakistoscope or zoetrope?</h3><p>The disc needs a mirror and works for one person at a time. The drum needs no mirror, and several people can look from all sides.</p></div>
+    <div><h3>How many pictures?</h3><p>Twelve is a good start. Eight gives bigger pictures and rougher movement. Sixteen is smoother, but every picture gets smaller.</p></div>
+    <div><h3>Which videos work?</h3><p>One clear subject, a plain background and a movement that repeats: a jump, a wag, a wave, a spin. Pictures look a little narrower through real slits than on the screen.</p></div>
+    <div><h3>Where does my video go?</h3><p>Nowhere. The page has no server. The finished pictures and your settings are kept in this browser until you open something else or clear its data.</p></div>
+  </div>
+</section>
+
+<footer>
+  <p>WhirlClip is free and open source. <a href="https://github.com/PriyanshuGeTRekT/video-to-phenakistoscope-printable-zoetrope-maker">Code and help on GitHub</a></p>
+</footer>
+
+<dialog id="big"><div class="bigwrap"><canvas id="bigc"></canvas></div><div class="bigbar"><span id="bigname"></span><button class="plain" id="bigclose" type="button">Close</button></div></dialog>
+<div id="drop" aria-hidden="true"><b>Drop your video</b></div>
+<div id="printer" aria-hidden="true"></div>
+<noscript><p style="position:fixed;inset:auto 0 0;background:#fff;color:#000;padding:12px">WhirlClip needs JavaScript to read the pictures from your video.</p></noscript>
+
+<script src="js/engine.js"></script>
+<script src="js/demos.js"></script>
+<script src="js/art.js"></script>
+<script src="js/toy.js"></script>
+<script src="js/guide.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
