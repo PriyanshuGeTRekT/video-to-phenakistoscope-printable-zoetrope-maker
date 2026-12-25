@@ -12,8 +12,8 @@
     theme: 'toybox', border: 'bunting', toy: 'disc', paper: 'a4', size: 190, slits: true, pieces: 2, view: 'slits', pps: 12
   };
   let S = JSON.parse(JSON.stringify(DEFAULT));
-  const sources = {}; // opened videos of this visit, by id
-  let source = null, raws = new Map(), base = [], pics = [], geom = null, tab = 'pics', toy, busyCount = 0, savedPics = null;
+  const COPY = JSON.stringify(DEFAULT), sources = {}; // opened videos of this visit, by id
+  let work = null, failed = false, source = null, raws = new Map(), base = [], pics = [], geom = null, tab = 'pics', toy, busyCount = 0, savedPics = null;
 
   /* ---------- sources: an example or a video ---------- */
   function demoSource(id) {
@@ -40,7 +40,13 @@
       grab(t, side) {
         const job = async () => {
           const to = clamp(t + 0.002, 0, Math.max(0, v.duration - 0.03)); // 2 ms in, so that rounding never lands on the film picture before
-          if (Math.abs(v.currentTime - to) > 0.0005 || v.readyState < 2) { const p = once(v, 'seeked', 12000); v.currentTime = to; await p; }
+          if (v.error) throw new Error('decode');
+          if (Math.abs(v.currentTime - to) > 0.0005 || v.readyState < 2) {
+            // "seeked" can come a moment before the new film picture is really there, so wait for the picture as well
+            const shown = v.requestVideoFrameCallback ? new Promise(r => v.requestVideoFrameCallback(r)) : null, p = once(v, 'seeked', 12000);
+            v.currentTime = to; await p;
+            if (shown) await Promise.race([shown, new Promise(r => setTimeout(r, 300))]);
+          }
           const k = Math.min(1, side / Math.max(v.videoWidth, v.videoHeight)), c = make(v.videoWidth * k, v.videoHeight * k), x = c.getContext('2d');
           x.imageSmoothingQuality = 'high'; x.drawImage(v, 0, 0, c.width, c.height); return c;
         };
@@ -74,15 +80,19 @@
   }
   function save() {
     clearTimeout(saveT);
-    saveT = setTimeout(() => {
-      try {
-        const st = JSON.parse(JSON.stringify(S));
-        if (source.kind !== 'demo') st.src = { kind: 'saved', name: st.src.name };
-        localStorage.setItem(KEY, JSON.stringify(st));
-        if (source.kind === 'video' && base.length === S.n) localStorage.setItem(PICS, JSON.stringify(base.map(c => c.toDataURL('image/jpeg', 0.86))));
-        else if (source.kind === 'demo') localStorage.removeItem(PICS);
-      } catch (e) { /* storage full or blocked: the page still works */ }
-    }, 500);
+    saveT = setTimeout(store, 500);
+  }
+  // Pictures and settings always go together: never new settings with pictures that do not belong to them.
+  function store() {
+    clearTimeout(saveT); saveT = 0;
+    if (source.kind !== 'demo' && base.length !== S.n) return;
+    try {
+      const st = JSON.parse(JSON.stringify(S));
+      if (source.kind === 'demo') localStorage.removeItem(PICS);
+      else { st.src = { kind: 'saved', name: st.src.name }; if (store.last !== base) localStorage.setItem(PICS, JSON.stringify(base.map(c => c.toDataURL('image/jpeg', 0.86)))); }
+      store.last = source.kind === 'demo' ? null : base;
+      localStorage.setItem(KEY, JSON.stringify(st));
+    } catch (e) { store.last = null; /* storage full or blocked: the page still works */ }
   }
   function pickSource() {
     const s = S.src;
@@ -97,7 +107,7 @@
   function busy(text) { $('busy').hidden = !text; if (text) $('busy').textContent = text; }
   function update(lv) {
     syncUI();
-    if (lv >= 4) return frames();
+    if (lv >= 4) return (work = frames());
     if (lv >= 3) compose();
     if (lv >= 2) style();
     if (lv >= 1) scene();
@@ -105,8 +115,8 @@
   }
   const side = () => (Math.min(innerWidth, innerHeight) < 700 ? 960 : 1280);
   async function frames() {
-    const id = ++run;
-    if (source.kind === 'saved') { base = savedPics; style(); scene(); save(); return; }
+    const id = ++run; failed = false;
+    if (source.kind === 'saved') { busy(''); base = savedPics; style(); scene(); save(); return; }
     const plan = E.loopPlan({ start: S.start, len: S.len, n: S.n, mode: S.loop, duration: source.duration });
     const need = [...new Set(plan.flat().map(p => p.t.toFixed(3)))];
     const missing = need.filter(k => !raws.has(k));
@@ -118,7 +128,7 @@
         if (id !== run) return;
         raws.set(k, c); done++;
       }
-    } catch (e) { busy(''); if (id === run) fail('Reading the video stopped half way. Try a shorter piece, or save the clip as MP4 (H.264).'); return; }
+    } catch (e) { if (id !== run) return; busy(''); failed = true; fail('Reading the video stopped half way. Try a shorter piece, or save the clip as MP4 (H.264).'); return; }
     busy('');
     if (raws.size > 90) for (const k of [...raws.keys()]) if (!need.includes(k)) raws.delete(k);
     frames.plan = plan;
@@ -184,7 +194,8 @@
   }
   const gray = c => { const m = make(36, 36), x = m.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, 36, 36); const p = x.getImageData(0, 0, 36, 36).data, g = new Float32Array(1296); for (let i = 0; i < 1296; i++) g[i] = 0.3 * p[i * 4] + 0.59 * p[i * 4 + 1] + 0.11 * p[i * 4 + 2]; return g; };
   function seam() {
-    const r = E.seamRatio(base.map(gray)), el = $('seam');
+    const g = base.map(gray), r = E.seamRatio(g), el = $('seam');
+    if (g.every(a => E.meanDiff(a, g[0]) < 0.25)) { el.dataset.good = 'no'; el.textContent = 'Nothing moves in this stretch. Try another part of the clip.'; return; }
     el.dataset.good = r <= 1.35 ? 'yes' : r <= 2.2 ? 'mid' : 'no';
     el.textContent = r <= 1.35 ? 'The end meets the start nicely.' : r <= 2.2 ? 'There is a small jump back to the start.' : 'You will see a jump back to the start. Try Blend or There and back.';
   }
@@ -193,6 +204,7 @@
   const artOpts = () => ({ theme: S.theme, border: S.border, keyed: S.key.on });
   function scene() {
     geom = S.toy === 'disc' ? E.discGeometry({ n: S.n, diameter: S.size, shape: S.shape, slits: S.slits }) : E.stripGeometry({ n: S.n, pieces: S.pieces, paper: S.paper, shape: S.shape });
+    paperReady = false;
     if (pics.length !== S.n) return;
     toy.setScene(geom, (c, what) => {
       const o = { ...artOpts(), cut: 'holes' };
@@ -406,21 +418,26 @@
   /* ---- opening a file ---- */
   const REASON = {
     nopicture: 'This file has no picture track that your browser can show. Try an MP4 (H.264) video.', short: 'This clip is too short. It needs at least a third of a second.',
-    type: 'That is not a video file. Choose an MP4, MOV or WebM clip.', decode: 'Your browser cannot read this video. Phones often save HEVC: choose “Most Compatible” in the camera settings, or convert the clip to MP4 (H.264).', timeout: 'The video took too long to open. Try a shorter clip or an MP4 (H.264).'
+    empty: 'This file is empty. Choose another clip, or copy it from the phone again.', type: 'That is not a video file. Choose an MP4, MOV or WebM clip.', decode: 'Your browser cannot read this video. Phones often save HEVC: choose “Most Compatible” in the camera settings, or convert the clip to MP4 (H.264).', timeout: 'The video took too long to open. Try a shorter clip or an MP4 (H.264).'
   };
   function fail(t) { $('err').textContent = t; $('err').hidden = !t; }
+  let openRun = 0;
   async function openFile(file) {
     if (!file) return;
     fail('');
     if (!/^video\//.test(file.type) && !/\.(mp4|mov|m4v|webm|mkv|avi|ogv)$/i.test(file.name)) { fail(REASON.type); return showTab('film'); }
+    if (!file.size) { fail(REASON.empty); return showTab('film'); }
+    const id = ++openRun;
     busy('Opening your video');
     try {
       const v = await videoSource(file);
-      remember('open' + v.id);
       const len = Math.min(1.5, v.duration), start = clamp((v.duration - len) / 3, 0, v.duration - len);
+      await v.grab(start, 64); // some files open but cannot be decoded: find out before the old pictures go away
+      if (id !== openRun) return;
+      remember('open' + v.id);
       Object.assign(S, { src: { kind: 'video', id: v.id, name: 'your clip' }, start, len, crop: { x: 0.5, y: 0.5, s: 0.9 }, key: { ...S.key, on: false, colour: null } });
       pickSource(); update(4);
-    } catch (e) { busy(''); fail(REASON[e.message] || REASON.decode); }
+    } catch (e) { if (id !== openRun) return; busy(''); fail(REASON[e.message] || REASON.decode); showTab('film'); }
   }
 
   /* ---- small pictures ---- */
@@ -459,9 +476,14 @@
   const fileName = ext => `whirlclip-${S.toy === 'disc' ? 'disc' : 'zoetrope'}-${S.n}-pictures-${S.paper}.${ext}`;
   function download(b, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); }
   function say(t) { $('ok').textContent = t; $('ok').hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { $('ok').hidden = true; }, 7000); }
+  // If pictures are still being cut, wait for the last change, so that the paper shows what was chosen
+  async function settled() {
+    let w; do { w = work; await w; if (soonT) await new Promise(r => setTimeout(r, 80)); } while (w !== work || soonT);
+    if (failed || pics.length !== S.n) throw new Error('pictures');
+  }
   async function working(btn, fn) {
     const t = btn.textContent; btn.disabled = true; btn.textContent = 'Working…'; await new Promise(r => setTimeout(r, 30));
-    try { await fn(); } catch (e) { say('That did not work. Close other tabs and try again.'); } finally { btn.disabled = false; btn.textContent = t; }
+    try { await settled(); await fn(); } catch (e) { say('That did not work. Close other tabs and try again.'); } finally { btn.disabled = false; btn.textContent = t; }
   }
   async function pdfBytes() {
     const out = [];
@@ -474,11 +496,23 @@
     for (let i = 0; i < list.length; i++) { const b = await blob(raster(list[i]), 'image/png'), u = E.pngWithDpi(new Uint8Array(await b.arrayBuffer()), DPI); download(new Blob([u], { type: 'image/png' }), fileName('png').replace('.png', list.length > 1 ? '-page-' + (i + 1) + '.png' : '.png')); if (i + 1 < list.length) await new Promise(r => setTimeout(r, 400)); }
     say((list.length > 1 ? list.length + ' pictures' : 'Picture') + ' saved at 300 dots per inch.');
   });
-  async function preparePrint() {
-    const box = $('printer'), list = A.sheets(geom, pics, artOpts(), S.paper); box.innerHTML = '';
+  let paperReady = false;
+  const sheetCss = p => `width:${p.w}mm;height:${p.h}mm;page:${p.w > p.h ? 'wide' : 'tall'}`;
+  function pageSize() {
     let st = $('pagecss'); if (!st) { st = document.createElement('style'); st.id = 'pagecss'; document.head.append(st); }
     st.textContent = `@page tall{size:${E.PAPERS[S.paper].w}mm ${E.PAPERS[S.paper].h}mm;margin:0}@page wide{size:${E.PAPERS[S.paper].h}mm ${E.PAPERS[S.paper].w}mm;margin:0}`;
-    for (const p of list) { const im = new Image(); im.alt = ''; im.style.cssText = `width:${p.w}mm;height:${p.h}mm;page:${p.w > p.h ? 'wide' : 'tall'}`; im.src = URL.createObjectURL(await blob(raster(p), 'image/png')); await im.decode(); box.append(im); }
+  }
+  async function preparePrint() {
+    const box = $('printer'), list = A.sheets(geom, pics, artOpts(), S.paper); box.innerHTML = ''; pageSize();
+    for (const p of list) { const im = new Image(); im.alt = ''; im.style.cssText = sheetCss(p); im.src = URL.createObjectURL(await blob(raster(p), 'image/png')); await im.decode(); box.append(im); }
+    paperReady = true;
+  }
+  // Ctrl+P or the browser menu: there is no time to wait there, so draw the sheets at once
+  function printNow() {
+    if (paperReady || pics.length !== geom.n) return;
+    const box = $('printer'); box.innerHTML = ''; pageSize();
+    A.sheets(geom, pics, artOpts(), S.paper).forEach(p => { const c = raster(p); c.style.cssText = sheetCss(p); box.append(c); });
+    paperReady = true;
   }
   const print = () => working($('print'), async () => { await preparePrint(); window.print(); });
 
@@ -529,6 +563,7 @@
     let over = 0; const files = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
     addEventListener('dragenter', e => { if (files(e)) { over++; document.body.classList.add('dropping'); } }); addEventListener('dragleave', e => { if (files(e) && --over <= 0) { over = 0; document.body.classList.remove('dropping'); } });
     addEventListener('dragover', e => { if (files(e)) e.preventDefault(); }); addEventListener('drop', e => { if (!files(e)) return; e.preventDefault(); over = 0; document.body.classList.remove('dropping'); openFile(e.dataTransfer.files[0]); });
+    addEventListener('beforeprint', printNow); addEventListener('pagehide', () => { if (saveT) store(); });
     cropEvents(); timelineEvents();
 
     const layout = () => { showTab(narrow.matches ? tab : tab === 'film' ? 'pics' : tab); toy.floating = narrow.matches; toy.resize(); const r = $('wheel').getBoundingClientRect(), y = (narrow.matches ? $('s-toy').getBoundingClientRect().bottom + 8 : r.top) + scrollY + toy.cy, el = $('rays'); el.style.left = r.left + toy.cx + 'px'; el.style.top = y + 'px'; };
@@ -540,16 +575,27 @@
     window.WhirlClip = { get state() { return S; }, get geometry() { return geom; }, get pictures() { return pics; }, toy, pdfBytes, preparePrint, openFile, sheets: () => A.sheets(geom, pics, artOpts(), S.paper) };
     document.documentElement.dataset.ready = 'yes';
   }
+  // Old or damaged settings must never stop the page: everything unknown goes back to the default
+  function clean(st) {
+    const def = JSON.parse(COPY), demo = st.src.kind === 'demo', own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), num = (v, a, b, d) => (Number.isFinite(v) ? clamp(v, a, b) : d);
+    const d = demo ? fresh(st.src.id) : def, k = st.key || {}, c = st.crop || {}, o = { ...def, src: demo ? { kind: 'demo', id: st.src.id } : { kind: 'saved', name: 'your clip' } };
+    const allowed = { n: E.COUNTS, loop: ['cut', 'blend', 'there'], shape: ['round', 'square', 'tall'], look: ['film', 'print', 'engraved'], toy: ['disc', 'drum'], view: ['bare', 'slits', 'glass'], size: [190, 160, 120], pieces: [1, 2], paper: Object.keys(E.PAPERS), theme: Object.keys(A.THEMES), border: Object.keys(A.BORDERS), slits: [true, false], mirror: [true, false] };
+    for (const q in allowed) if (own(st, q) && allowed[q].includes(st[q])) o[q] = st[q];
+    const long = demo ? D[st.src.id].duration : 1e6;
+    o.len = num(st.len, Math.min(E.MIN_LOOP, long), Math.min(E.MAX_LOOP, long), d.len); o.start = num(st.start, 0, long - o.len, Math.min(d.start, long - o.len)); o.pps = num(st.pps, 2, 24, def.pps);
+    o.crop = { x: num(c.x, 0, 1, d.crop.x), y: num(c.y, 0, 1, d.crop.y), s: num(c.s, 0.12, 1, d.crop.s) };
+    o.key = { on: k.on === true, colour: Array.isArray(k.colour) && k.colour.length === 3 && k.colour.every(Number.isFinite) ? k.colour : null, tol: num(k.tol, 2, 90, def.key.tol), edges: k.edges !== false };
+    return o;
+  }
   async function restore() {
     try {
       const st = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!st) return;
-      const ok = E.COUNTS.includes(st.n) && A.THEMES[st.theme] && A.BORDERS[st.border] && E.PAPERS[st.paper] && st.crop && st.key;
-      if (!ok) return;
       if (st.src.kind === 'saved') {
-        const list = JSON.parse(localStorage.getItem(PICS) || '[]'); if (list.length !== st.n) return;
+        const list = JSON.parse(localStorage.getItem(PICS) || '[]'); if (list.length !== st.n || !list.every(u => /^data:image\//.test(u))) return;
         savedPics = await Promise.all(list.map(async u => { const im = new Image(); im.src = u; await im.decode(); const c = make(im.naturalWidth, im.naturalHeight); c.getContext('2d').drawImage(im, 0, 0); return c; }));
-      } else if (!D[st.src.id]) return;
-      S = { ...S, ...st };
+      } else if (!Object.keys(D).includes(st.src.id)) return;
+      else st.src.kind = 'demo';
+      S = clean(st);
     } catch (e) { savedPics = null; }
   }
   Promise.all([restore(), ...['400 10px Gupter', '500 10px Gupter', '700 10px Gupter', '10px Chonburi'].map(f => document.fonts.load(f).catch(() => {}))]).then(init);

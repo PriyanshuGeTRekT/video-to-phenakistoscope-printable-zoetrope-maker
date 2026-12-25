@@ -6,7 +6,7 @@ const root = path.join(__dirname, '..'), shots = path.join(__dirname, 'shots');
 fs.mkdirSync(shots, { recursive: true });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ttf': 'font/ttf' };
 const server = http.createServer((q, r) => { const f = path.join(root, decodeURI(q.url.split(/[?#]/)[0]).replace(/\/$/, '/index.html')); fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d); }); });
-const duck = path.join(__dirname, 'fixtures', 'duck.mp4');
+const duck = path.join(__dirname, 'fixtures', 'duck.mp4'), ramp = path.join(__dirname, 'fixtures', 'ramp.mp4'); // ramp: every film picture is one step brighter than the one before
 let count = 0;
 
 (async () => {
@@ -23,6 +23,7 @@ let count = 0;
     const pick = (g, v) => p.click(`#${g} label:has(input[value="${v}"])`);
     const tab = t => (label === 'wide' && t === 'film' ? null : p.click(`[data-tab=${t}]`));
     const settled = () => p.waitForFunction(() => document.getElementById('busy').hidden && WhirlClip.pictures.length === WhirlClip.state.n);
+    const reload = async () => { await p.reload(); await p.waitForSelector('html[data-ready=yes]'); await p.waitForTimeout(500); };
     const download = async id => { const [d] = await Promise.all([p.waitForEvent('download'), p.click('#' + id)]); const f = path.join(shots, label + '-' + d.suggestedFilename()); await d.saveAs(f); await p.waitForFunction(i => !document.getElementById(i).disabled, id); return f; };
     await p.goto(`http://localhost:${port}/`); await p.waitForSelector('html[data-ready=yes]'); await p.waitForTimeout(1200);
 
@@ -83,6 +84,9 @@ let count = 0;
       assert.strictEqual(await p.getAttribute('#seam', 'data-good'), 'yes');
       const unique = await p.evaluate(() => new Set(WhirlClip.pictures.map(c => c.toDataURL('image/jpeg', 0.5))).size); assert.strictEqual(unique, 12);
       await tab('print'); await p.waitForTimeout(300); const f = await download('pdf'), pdf = fs.readFileSync(f).toString('latin1'); assert(pdf.startsWith('%PDF-1.4') && pdf.includes('/MediaBox [0 0 595.276 841.890]') && pdf.includes('/Width 2480')); await p.locator('#ok').scrollIntoViewIfNeeded(); await shot('09-print');
+      const at = pdf.indexOf('stream\n', pdf.indexOf('/DCTDecode')) + 7, size = +/\/DCTDecode \/Length (\d+)/.exec(pdf)[1]; // the ruler inside the saved file: page width 210 mm = 2480 dots
+      const ruler = await p.evaluate(async b64 => { const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let best = 0; for (let y = Math.round(c.height * 0.6); y < c.height; y++) for (let i = 0, run = 0; i <= c.width; i++) { if (i < c.width && d[(y * c.width + i) * 4] < 160) run++; else { if (run > 560 && run < 620) best = Math.max(best, run); run = 0; } } return (best * 210) / c.width; }, Buffer.from(pdf.slice(at, at + size), 'latin1').toString('base64'));
+      assert(Math.abs(ruler - 50) < 0.4, 'ruler in the PDF: ' + ruler);
       const png = fs.readFileSync(await download('png')); assert.strictEqual(png.readUInt32BE(16), 2480); assert(png.includes('pHYs'));
     });
     await test('the check ruler is 5 cm on every sheet at 300 dots per inch', async () => {
@@ -108,7 +112,48 @@ let count = 0;
       await p.waitForTimeout(700); await p.reload(); await p.waitForSelector('html[data-ready=yes]'); await p.waitForTimeout(800);
       assert.strictEqual(await p.evaluate(() => WhirlClip.state.src.kind), 'saved'); assert.strictEqual(await p.evaluate(() => WhirlClip.pictures.length), 12); await tab('film'); assert(await p.isVisible('#savednote')); await shot('10-reload');
     });
+    await test('an example, undo and a reload do not lose the pictures of the last visit', async () => {
+      await p.click('#demos button[data-id=frog]'); await settled(); await p.waitForTimeout(800); await p.click('#undo'); await p.waitForTimeout(800); await reload();
+      assert.deepStrictEqual(await p.evaluate(() => [WhirlClip.state.src.kind, WhirlClip.pictures.length]), ['saved', 12]);
+    });
+    await test('a change just before a reload is kept', async () => { await p.evaluate(() => { document.querySelector('#s-theme input[value=seaside]').click(); }); await reload(); assert.strictEqual(await p.evaluate(() => WhirlClip.state.theme), 'seaside'); await p.evaluate(() => document.querySelector('#s-theme input[value=toybox]').click()); });
+    await test('damaged settings never stop the page', async () => {
+      const good = { n: 12, theme: 'toybox', border: 'rope', paper: 'a4', crop: {}, key: {}, src: { kind: 'demo', id: 'dog' } };
+      for (const bad of ['{{{', '[]', '{"src":null}', JSON.stringify({ ...good, start: null, len: 'x', size: 'x', toy: 'q', shape: 7, pps: -4 }), JSON.stringify({ ...good, src: { kind: 'demo', id: 'constructor' } }), JSON.stringify({ ...good, n: 99, key: { on: true, colour: 'red' }, start: 1e9 })]) {
+        await p.waitForTimeout(700); await p.evaluate(v => localStorage.setItem('whirlclip.v1', v), bad); await reload(); await settled();
+        assert.deepStrictEqual(await p.evaluate(() => [WhirlClip.pictures.length, WhirlClip.geometry.n]), [12, 12], bad);
+      }
+      await p.evaluate(() => localStorage.clear()); await reload();
+    });
+    await test('every picture is the right film picture', async () => {
+      await tab('film'); await p.setInputFiles('#file', ramp); await p.waitForFunction(() => WhirlClip.state.src.kind === 'video'); await settled(); await tab('pics');
+      for (const n of [8, 16, 10, 12]) {
+        await pick('s-n', n); await p.waitForFunction(n => WhirlClip.pictures.length === n, n); await settled();
+        const off = await p.evaluate(() => { const S = WhirlClip.state; return WhirlClip.pictures.map((c, i) => c.getContext('2d').getImageData(200, 200, 1, 1).data[0] - (14 + Math.floor((S.start + (i * S.len) / S.n + 0.002) * 30 + 1e-6)) * 255 / 219); });
+        assert(off.every(v => Math.abs(v) < 1.1), n + ' pictures: ' + off.map(v => v.toFixed(1)));
+      }
+    });
+    await test('saving while pictures are still being cut waits for the new pictures', async () => {
+      await p.evaluate(() => { const o = WhirlArt.sheets; WhirlArt.sheets = (g, pics, ...r) => { window.drawn = [g.n, pics.length]; return o(g, pics, ...r); }; });
+      const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => { document.querySelector('#s-n input[value="16"]').click(); document.querySelector('#s-loop input[value=there]').click(); document.querySelector('#s-theme input[value=garden]').click(); document.getElementById('pdf').click(); })]);
+      assert(/16-pictures/.test(d.suggestedFilename())); assert.deepStrictEqual(await p.evaluate(() => window.drawn), [16, 16]);
+    });
+    await test('a video that opens but cannot be decoded keeps the old pictures', async () => {
+      await settled(); const id = await p.evaluate(() => { Object.defineProperty(HTMLMediaElement.prototype, 'error', { configurable: true, get: () => ({ code: 3 }) }); return WhirlClip.state.src.id; });
+      await p.setInputFiles('#file', duck); await p.waitForFunction(() => /cannot read/.test(document.getElementById('err').textContent)); assert.strictEqual(await p.evaluate(() => WhirlClip.state.src.id), id); assert(await p.isHidden('#busy'));
+      await p.setInputFiles('#file', { name: 'empty.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(0) }); assert(/empty/.test(await p.textContent('#err')));
+      await reload(); await tab('film'); await p.click('#demos button[data-id=dog]'); await settled(); await tab('pics'); await pick('s-n', 12); await settled();
+    });
+    await test('Ctrl+P prints the sheet too, also after a change', async () => {
+      const print = async () => { const b = await p.pdf({ preferCSSPageSize: true, printBackground: true }); return [(b.toString('latin1').match(/\/Type \/Page\b/g) || []).length, b.length, (b.toString('latin1').match(/\/MediaBox \[[^\]]+\]/) || [''])[0]]; };
+      const a = await print(); assert(a[0] === 1 && a[1] > 100000, 'disc ' + a); await p.evaluate(() => document.querySelector('#s-toy input[value=drum]').click()); const b = await print(); assert(b[0] === 2 && /841\.\d* 59[45]/.test(b[2]), 'drum ' + b); await pick('s-toy', 'disc');
+    });
+    if (label === 'wide') await test('nothing covers the controls on common laptop sizes', async () => {
+      for (const w of [1080, 1240, 1280, 1341, 1366, 1440, 1920]) { await p.setViewportSize({ width: w, height: 768 }); await p.waitForTimeout(150); const o = await p.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(), a = r('.plinth'); return [r('#p-film').right - a.left, a.right - r('.right').left, r('.seg.view').right - a.right, document.documentElement.scrollWidth - innerWidth]; }); assert(o.every(v => v <= 0), w + ' wide: ' + o); }
+      await p.setViewportSize({ width, height });
+    });
     await test('works with the keyboard', async () => {
+      await tab('film');
       await p.click('#demos button[data-id=dog]'); await settled(); await p.focus('#wheel'); await p.keyboard.press('ArrowRight'); const a = await p.evaluate(() => WhirlClip.toy.theta); await p.keyboard.press('ArrowRight'); const b = await p.evaluate(() => WhirlClip.toy.theta); assert(Math.abs(a - b - Math.PI / 6) < 1e-6); await p.keyboard.press(' '); assert(await p.evaluate(() => WhirlClip.toy.motor));
       await tab('film'); await p.focus('#ha'); const s = await p.evaluate(() => WhirlClip.state.start); await p.keyboard.press('ArrowRight'); assert((await p.evaluate(() => WhirlClip.state.start)) > s); await p.focus('#crop'); await p.keyboard.press('-'); assert((await p.evaluate(() => WhirlClip.state.crop.s)) < 0.94);
     });

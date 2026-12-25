@@ -100,8 +100,8 @@ No, only a plain one, by colour. A busy room stays.
 ## What has been tested
 
 - Automatic tests check the picture times, equal angles and order for 8, 10, 12 and 16 pictures, that no slit cuts a picture, the page sizes and the 5 cm ruler (measured in the finished sheet and in the PDF).
-- The page was tried in Chrome on Windows at computer size and in phone-size windows, with the examples and an H.264 MP4 from opening to PDF.
-- **Not tested yet:** real phones, Safari, Firefox, videos in other formats, and a sheet printed on a real printer, cut out and spun.
+- The page was tried in Chrome on Windows at computer size and in phone-size windows, with the examples and an H.264 MP4 from opening to PDF. H.264 MOV, HEVC MOV and WebM (VP8, VP9) test clips opened too; whether HEVC opens depends on your computer.
+- **Not tested yet:** real phones, Safari, Firefox, and a sheet printed on a real printer, cut out and spun.
 
 ## Privacy
 
